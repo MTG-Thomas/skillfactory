@@ -27,15 +27,16 @@ $inActions = $false
 $fence = $null
 $actions = foreach ($raw in $text -split '\r\n?|\n') {
   $line = $raw.Trim()
-  # A closing fence must use the same marker at least as many times.
+  # Close only at the opening quote depth, with the same or a longer fence.
   if ($fence) {
-    if ($quoted) { $line = $line -replace '^(?:>\s*)+', '' }
-    if ($line.StartsWith($fence) -and $line.Trim($fence[0]) -eq '') { $fence = $null }
+    if ($line -match '^((?:>\s*)*)(`+|~+)$' -and
+        ($Matches[1] -replace '\s', '').Length -eq $quoteDepth -and
+        $Matches[2].StartsWith($fence)) { $fence = $null }
     continue
   }
   $line = $line -replace ('^' + $listMarker), ''
   if ($line -match ('^((?:>\s*)*)(?:' + $listMarker + ')?(`{3,}|~{3,})')) {
-    $quoted = $Matches[1]
+    $quoteDepth = ($Matches[1] -replace '\s', '').Length
     $fence = $Matches[2]
     continue
   }
@@ -51,18 +52,30 @@ $actions = foreach ($raw in $text -split '\r\n?|\n') {
 # Parentheses need an identifier, link or numerical condition. Numbered
 # references and docs paths count anywhere on the action line.
 $kind = '(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b'
-$placeholder = '(?:TBD|none|unknown)\b'
-$name = '(?:`(?!(?:' + $status + '|' + $placeholder + ')`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)'
-$target = '(?:\s+(?:on|for|when|if)\s+|\s*:\s*)' +
-  '(?!`?(?:' + $placeholder + '|' + $status + '`?(?:\W*$|[.,;!?]\s)))[`\w]'
-$condition = '[^)]*[<>=≤≥]=?\s*\d[^)]*'
+$nonTarget = "(?:${status}|TBD|none|unknown)"
+$name = '(?:`(?!' + $nonTarget + '`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)'
+$target = "(?i)${kind}(?:\s+(?:on|for|when|if)\s+|\s*:\s*)" +
+  '(`[^`\s][^`]*`|\w+(?:[./-]\w+|\s+\w+)*)'
+# Allow one level of function arguments before a numeric comparison.
+$condition = '(?:[^()]|\([^()]*\))*[<>=≤≥]=?\s*\d[^)]*'
 $detail = '\s*\(\s*(?:(?=[\w./-]*[a-z`])' + $name + "|https?://[^\s)]+|${condition})\s*\)"
 $link = "(?:\[[^\]]*${kind}[^\]]*\]|${kind}\s*[:(]?\s*\[[^\]]+\])\([^\s)]+\)"
 $owned = '\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b' +
   "|${name}\s+${kind}|${kind}\s+${name}" +
-  "|${kind}(?:${target}|${detail})|${link}"
+  "|${kind}${detail}|${link}"
+
+function Test-ActionOwnership {
+  foreach ($line in $actions) {
+    if ($line -match $owned) { return $true }
+    # Evaluate the complete target, so "pending jobs" differs from "Pending (TBD)".
+    foreach ($m in [regex]::Matches($line, $target)) {
+      if ($m.Groups[1].Value.Trim('`').Trim() -notmatch "^${nonTarget}$") { return $true }
+    }
+  }
+  return $false
+}
 if (-not ($actions -match $status)) { $fails += "actions-not-split" }
-if (-not ($actions -match $owned)) { $fails += "actions-not-owned" }
+if (-not (Test-ActionOwnership)) { $fails += "actions-not-owned" }
 
 $blame = @("blame","stupid","careless","lazy","incompetent","\bfault of\b")
 foreach ($b in $blame) { if ($text -match "(?i)$b") { $fails += "blame-language:$b"; break } }

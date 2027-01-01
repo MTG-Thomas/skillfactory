@@ -41,20 +41,31 @@ _STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+ac
 # Parentheses need an identifier, link or numerical condition. Numbered
 # references and docs paths count anywhere on the action line.
 _KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
-_PLACEHOLDER = r"(?:TBD|none|unknown)\b"
-_NAME = rf"(?:`(?!(?:{_STATUS}|{_PLACEHOLDER})`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)"
-_TARGET = (
-    r"(?:\s+(?:on|for|when|if)\s+|\s*:\s*)"
-    rf"(?!`?(?:{_PLACEHOLDER}|{_STATUS}`?(?:\W*$|[.,;!?]\s)))[`\w]"
+_NON_TARGET = rf"(?:{_STATUS}|TBD|none|unknown)"
+_NAME = rf"(?:`(?!{_NON_TARGET}`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)"
+_TARGET = re.compile(
+    rf"(?i){_KIND}(?:\s+(?:on|for|when|if)\s+|\s*:\s*)"
+    r"(`[^`\s][^`]*`|\w+(?:[./-]\w+|\s+\w+)*)"
 )
-_CONDITION = r"[^)]*[<>=≤≥]=?\s*\d[^)]*"
+# Allow one level of function arguments before a numeric comparison.
+_CONDITION = r"(?:[^()]|\([^()]*\))*[<>=≤≥]=?\s*\d[^)]*"
 _DETAIL = rf"\s*\(\s*(?:(?=[\w./-]*[a-z`]){_NAME}|https?://[^\s)]+|{_CONDITION})\s*\)"
 _LINK = rf"(?:\[[^\]]*{_KIND}[^\]]*\]|{_KIND}\s*[:(]?\s*\[[^\]]+\])\([^\s)]+\)"
 _OWNED = (
     r"(?i)\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
     rf"|{_NAME}\s+{_KIND}|{_KIND}\s+{_NAME}"
-    rf"|{_KIND}(?:{_TARGET}|{_DETAIL})|{_LINK}"
+    rf"|{_KIND}{_DETAIL}|{_LINK}"
 )
+
+
+def _has_owner(line: str) -> bool:
+    if re.search(_OWNED, line):
+        return True
+    # Evaluate the complete target, so "pending jobs" differs from "Pending (TBD)".
+    return any(
+        not re.fullmatch(_NON_TARGET, value.strip("`").strip(), re.I)
+        for value in _TARGET.findall(line)
+    )
 
 
 def _corrective_actions(text: str) -> list[str]:
@@ -64,16 +75,15 @@ def _corrective_actions(text: str) -> list[str]:
     fence = None
     for line in text.splitlines():
         line = line.strip()
-        # A closing fence must use the same marker at least as many times.
+        # Close only at the opening quote depth, with the same or a longer fence.
         if fence:
-            if quoted:
-                line = re.sub(r"^(?:>\s*)+", "", line)
-            if line.startswith(fence) and not line.strip(fence[0]):
+            end = re.fullmatch(r"((?:>\s*)*)(`+|~+)", line)
+            if end and end[1].count(">") == quote_depth and end[2].startswith(fence):
                 fence = None
             continue
         line = re.sub("^" + _LIST_MARKER, "", line)
         if marker := re.match(rf"((?:>\s*)*)(?:{_LIST_MARKER})?(`{{3,}}|~{{3,}})", line):
-            quoted, fence = marker.groups()
+            quote_depth, fence = marker[1].count(">"), marker[2]
             continue
         section = _SECTION.match(line)
         if section:
@@ -96,7 +106,7 @@ def grade_note(text: str) -> tuple[bool, float, list[str]]:
     actions = _corrective_actions(text)
     if not any(re.search(_STATUS, line, re.I) for line in actions):
         fails.append("actions-not-split")
-    if not any(re.search(_OWNED, line) for line in actions):
+    if not any(_has_owner(line) for line in actions):
         fails.append("actions-not-owned")
     for b in _BLAME:
         if re.search(rf"(?i){b}", text):

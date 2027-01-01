@@ -81,6 +81,9 @@ class ActionTests(unittest.TestCase):
         for example in ("> ```text\n> Completed: PR #7\n> ```",
                         "> > ~~~\n> > Pending: OPS-42\n> > ~~~",
                         "> - ```text\n>   Pending: PR #7\n>   ```",
+                        "> ```text\n> > ```\n> Completed: PR #7\n> > ```\n> ```",
+                        "> ```text\n> > ```\n> ```",
+                        "> > ~~~\n> ~~~\n> > Pending: OPS-42\n> ~~~\n>> ~~~~",
                         "```\n> ```\nCompleted: PR #7\n> ```\n```"):
             actions = f"## Corrective Actions\nExample only:\n{example}"
             with self.subTest(example=example, real_action=False):
@@ -107,6 +110,7 @@ class ActionTests(unittest.TestCase):
                        "No alert for delays.", "Alert: TBD.", "Gate (TBD).", "PR #", "docs/",
                        "Add a gate (pending).", "Add a gate (after lunch).",
                        "Gate (1.5).", "Gate (`pending`).", "Gate (`TBD`).", "Gate: Pending. Follow up.",
+                       "Added alert (p95(latency)).", "Added alert (later). Retry if latency > 300 ms.",
                        "Add an alert (details TBD).", "Add a gate (after 1.5 hours).",
                        "Add a gate. Review timing (after lunch).",
                        "Add a gate. Review [timing](schedule.md).",
@@ -116,9 +120,11 @@ class ActionTests(unittest.TestCase):
                 self.check_note(note(f"## Corrective Actions\nPending: {action}"), "actions-not-owned")
 
     def test_status_is_not_a_target(self):
-        for status in ("Pending", "Completed", "Deferred"):
+        for status in ("Pending", "Completed", "Deferred", "Pending (TBD)",
+                       "Pending (details TBD)", "`Pending` (details TBD)"):
             with self.subTest(status=status):
                 self.check_note(note(f"## Corrective Actions\nGate: {status}."), "actions-not-owned")
+        self.check_note(note("## Corrective Actions\nPending: Gate: TBD (details)."), "actions-not-owned")
 
     def test_owned(self):
         for action in ("Merged PR #7.", "Filed OPS-42.", "Updated docs/jobs.md.",
@@ -142,6 +148,8 @@ class ActionTests(unittest.TestCase):
                        "Updated runbook ([Worker restart](jobs.md)).",
                        "Added monitor (worker.queue.age).", "Added alert (queue-age-p95).",
                        "Tracked gate (OPS-42).", "Added monitor (latency >= 300 ms).",
+                       "Added alert (p95(latency) > 300 ms).",
+                       "Monitor for pending jobs.", "Gate: Pending (TBD). Monitor for job delay.",
                        "Monitor: pending-jobs."):
             with self.subTest(action=action):
                 self.check_note(note(f"## Corrective Actions\nCompleted: {action}"))
