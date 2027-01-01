@@ -35,3 +35,19 @@ opencode Go chat/completions 400s MissingSessionID without x-opencode-session. S
 train.py incidentrca registration had broken try/except nesting; repaired to sequential blocks in scratch checkout.
 adapter now takes gradient/optimizer init params (analyst_workers, failure_only, minibatch_size, edit_budget) or base reflect crashes. Fixed in owned adapter and mirrored.
 split/ is gitignored scratch: train = 4 train cases, val = 2 validation cases, test = empty. Rebuild from corpora.
+
+## Checking note scores locally
+
+From the repository root, run `python -m unittest discover -s tests -p test_grade_note.py`.
+The tests call `grade_note` with invented notes and require only Python.
+
+Each of the seven headings and seven other checks contributes one point.
+Python reports the fraction passed as `soft` and requires every check for a
+hard pass. Earlier revisions divided by 13. Keep the grader revision with
+each score when comparing runs.
+
+The independent PowerShell grader has no partial score. The historical
+comparisons above cover pass/fail and failure counts. PowerShell includes
+the line count in `too-long` and matches time zones and secret patterns
+case-insensitively. Python uses `too-long` alone and case-sensitive matching
+for those patterns.

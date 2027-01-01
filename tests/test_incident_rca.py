@@ -51,7 +51,7 @@ class ActionTests(unittest.TestCase):
         self.assertEqual((result["pass"], result["fails"]), (passed, fails))
         self.assertEqual(process.returncode, int(bool(expected)))
         self.assertEqual((passed, fails), (not expected, list(expected)))
-        self.assertAlmostEqual(soft, (13 - len(expected)) / 13)
+        self.assertEqual(soft, (14 - len(expected)) / 14)
 
     def test_unrelated_evidence(self):
         actions = "## Corrective Actions\nPending: follow up."
@@ -93,6 +93,8 @@ class ActionTests(unittest.TestCase):
 
     def test_missing_action_evidence(self):
         for text, expected in (
+            (note("- Pending OPS-42"),
+             ["missing-heading:Corrective Actions", "actions-not-split", "actions-not-owned"]),
             (note("## Corrective Actions\nPR #7", gap="Review completed."), ["actions-not-split"]),
             (note("## Corrective Actions\nUncompleted PR #7."), ["actions-not-split"]),
             (note("Discuss Corrective Actions in pending PR #7."),
