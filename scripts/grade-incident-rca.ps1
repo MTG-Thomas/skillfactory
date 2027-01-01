@@ -18,30 +18,40 @@ if ($text -notmatch "\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-") { $
 
 # Keep inline or multiline actions, including their status subheadings.
 $fencePattern = '```[\s\S]*?```'
-$section = '^(?:#{1,6}\s*|[-+*]\s+)?(?:\*\*)?(' + ($headings -join '|') + '|Lessons Learned)(?:\*\*)?\s*(?::(?:\*\*)?(.*))?$'
+$section = '^(?:#{1,6}\s*|[-+*]\s+)?[*`]*(' + ($headings -join '|') + '|Lessons Learned)[*`]*\s*(?::[*`]*(.*))?$'
 $status = '\b(?:completed|pending|deferred)\b'
-$statusHeading = '^#{1,6}\s+(?:\*\*)?(?:intentionally\s+)?' + $status + '(?:\*\*)?\s*(?::|$)'
+$statusHeading = '^#{1,6}\s+[*`]*(?:intentionally\s+)?' + $status + '(?:\s+actions)?[*`]*\s*(?::|$)'
 $inActions = $false
-$body = foreach ($raw in ($text -replace $fencePattern, "`n") -split '\r?\n') {
+$fence = $null
+$body = foreach ($raw in $text -split '\r\n?|\n') {
   $line = $raw.Trim()
+  # A closing fence must use the same marker at least as many times.
+  if ($fence) {
+    if ($line.StartsWith($fence) -and $line.Trim($fence[0]) -eq '') { $fence = $null }
+    continue
+  }
+  if ($line -match '^`{3,}|^~{3,}') {
+    $fence = $Matches[0]
+    continue
+  }
   if ($line -match $section) {
     $inActions = $Matches[1] -eq 'Corrective Actions'
     $line = $Matches[2]
   } elseif ($line -match '^#{1,6}\s' -and $line -notmatch $statusHeading) {
     $inActions = $false
   }
-  if ($inActions) { $line }
+  if ($inActions) { $line -replace $fencePattern, ' ' }
 }
 $actions = $body -join "`n"
 
 # A bare artifact type is not a reference. Look for a name, target or link.
 $kind = '(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b'
 $name = '(?:`[^`\s]+`|\b\w+[-_./]\w+\b)'
-$target = '(?:[ \t]+(?:on|for)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]'
+$target = '(?:[ \t]+(?:on|for|when|if)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]'
 $owned = '\b(?:PR[ \t]*#\d+|OPS-\d+|docs/[\w./-]*\w)\b' +
   "|${name}[ \t]+${kind}|${kind}[ \t]+${name}" +
   "|${kind}${target}" +
-  "|\[${kind}\]\([^\s)]+\)"
+  "|\[[^\]\n]*${kind}[^\]\n]*\]\([^\s)]+\)"
 if ($actions -notmatch $status) { $fails += "actions-not-split" }
 if ($actions -notmatch $owned) { $fails += "actions-not-owned" }
 

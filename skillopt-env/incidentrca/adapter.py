@@ -30,21 +30,21 @@ _SECRET = r"ghp_[A-Za-z0-9]+|sk-(live|test)-|xox[bap]-|-----BEGIN .*PRIVATE KEY"
 _TS = r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-"
 _FENCE = re.compile(r"```[\s\S]*?```")
 _SECTION = re.compile(
-    rf"(?i)^(?:#{{1,6}}\s*|[-+*]\s+)?(?:\*\*)?({'|'.join(HEADINGS)}|Lessons Learned)"
-    r"(?:\*\*)?\s*(?::(?:\*\*)?(.*))?$"
+    rf"(?i)^(?:#{{1,6}}\s*|[-+*]\s+)?[*`]*({'|'.join(HEADINGS)}|Lessons Learned)"
+    r"[*`]*\s*(?::[*`]*(.*))?$"
 )
 _STATUS = r"\b(?:completed|pending|deferred)\b"
-_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+(?:\*\*)?(?:intentionally\s+)?{_STATUS}(?:\*\*)?\s*(?::|$)"
+_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+actions)?[*`]*\s*(?::|$)"
 
 # A bare artifact type is not a reference. Look for a name, target or link.
 _KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
 _NAME = r"(?:`[^`\s]+`|\b\w+[-_./]\w+\b)"
-_TARGET = r"(?:[ \t]+(?:on|for)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]"
+_TARGET = r"(?:[ \t]+(?:on|for|when|if)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]"
 _OWNED = (
     r"(?i)\b(?:PR[ \t]*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
     rf"|{_NAME}[ \t]+{_KIND}|{_KIND}[ \t]+{_NAME}"
     rf"|{_KIND}{_TARGET}"
-    rf"|\[{_KIND}\]\([^\s)]+\)"
+    rf"|\[[^\]\n]*{_KIND}[^\]\n]*\]\([^\s)]+\)"
 )
 
 
@@ -52,8 +52,17 @@ def _corrective_actions(text: str) -> str:
     """Keep inline or multiline actions, including their status subheadings."""
     body = []
     in_actions = False
-    for line in _FENCE.sub("\n", text).splitlines():
+    fence = None
+    for line in text.splitlines():
         line = line.strip()
+        # A closing fence must use the same marker at least as many times.
+        if fence:
+            if line.startswith(fence) and not line.strip(fence[0]):
+                fence = None
+            continue
+        if marker := re.match(r"`{3,}|~{3,}", line):
+            fence = marker[0]
+            continue
         section = _SECTION.match(line)
         if section:
             in_actions = section[1].lower() == "corrective actions"
@@ -61,7 +70,7 @@ def _corrective_actions(text: str) -> str:
         elif re.match(r"^#{1,6}\s", line) and not re.match(_STATUS_HEADING, line):
             in_actions = False
         if in_actions:
-            body.append(line)
+            body.append(_FENCE.sub(" ", line))
     return "\n".join(body)
 
 

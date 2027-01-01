@@ -59,11 +59,19 @@ class ActionTests(unittest.TestCase):
             with self.subTest(gap=gap):
                 self.check_note(note(actions, gap), "actions-not-owned")
         for tail in ("## Lessons\nPR #7", "Lessons: PR #7", "**Lessons:** PR #7",
+                     "- `Lessons`: See PR #7.",
                      "Lessons Learned:\nPR #7", "## Appendix\nPR #7\n## Lessons",
-                     "## Pending discussions\nPR #7\n## Lessons",
-                     "```\nPR #7\n```\n## Lessons"):
+                     "## Pending discussions\nPR #7\n## Lessons"):
             with self.subTest(tail=tail):
                 self.check_note(note(actions, lessons=tail), "actions-not-owned")
+
+    def test_fenced_examples(self):
+        for example in ("```\nPR #7\n```", "~~~text\nPR #7\n~~~",
+                        "````md\n```\nPR #7\n```\n````", "Example: ```PR #7```"):
+            with self.subTest(example=example):
+                self.check_note(note(f"## Corrective Actions\nPending: follow up.\n{example}"),
+                                "actions-not-owned")
+        self.check_note(note("## Corrective Actions\n~~~\n## Lessons\n~~~~\nPending: PR #7."))
 
     def test_missing_action_evidence(self):
         for text, expected in (
@@ -95,3 +103,27 @@ class ActionTests(unittest.TestCase):
         self.check_note(note("**Corrective Actions:** Deferred: OPS-42.").replace("\n", "\r\n"))
         self.check_note(note("corrective actions\nPending: pr#7.", lessons="",
                              gap="Signal absent.\n## Lessons\nMeasure queue age."))
+
+    def test_rubric_examples(self):
+        for action in ("Updated [Worker restart runbook](https://example.org/runbooks/worker).",
+                       "Added an alert when queue age exceeds 5 minutes."):
+            with self.subTest(action=action):
+                self.check_note(note(f"## Corrective Actions\nCompleted: {action}"))
+
+    def test_standard_shape(self):
+        self.check_note("""- `Summary`: Worker stopped.
+- `Impact`: Jobs delayed.
+- `Timeline`: 10:00 UTC
+- `Root Cause`: Worker offline.
+- `Detection Gap`: Signal absent.
+- `Corrective Actions`: Completed: Merged PR #7.
+- `Lessons`: Measure queue age.""")
+
+    def test_status_subheading(self):
+        self.check_note(note("## Corrective Actions\n### Completed actions\n- Merged PR #7."))
+
+    def test_line_endings(self):
+        text = note("## Corrective Actions\nCompleted: Merged PR #7.")
+        for ending in ("\n", "\r\n", "\r"):
+            with self.subTest(ending=ending):
+                self.check_note(text.replace("\n", ending))
