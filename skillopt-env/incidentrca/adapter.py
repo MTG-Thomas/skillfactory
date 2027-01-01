@@ -28,7 +28,41 @@ HEADINGS = (
 _BLAME = ("blame", "stupid", "careless", "lazy", "incompetent", r"\bfault of\b")
 _SECRET = r"ghp_[A-Za-z0-9]+|sk-(live|test)-|xox[bap]-|-----BEGIN .*PRIVATE KEY"
 _TS = r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-"
-_OWNED = r"(?i)(PR\s*#\d+|OPS-\d+|runbook|docs/|alert|monitor|DLQ|gate|PR #)"
+_FENCE = re.compile(r"```[\s\S]*?```")
+_SECTION = re.compile(
+    rf"(?i)^(?:#{{1,6}}\s*|[-+*]\s+)?(?:\*\*)?({'|'.join(HEADINGS)}|Lessons Learned)"
+    r"(?:\*\*)?\s*(?::(?:\*\*)?(.*))?$"
+)
+_STATUS = r"\b(?:completed|pending|deferred)\b"
+_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+(?:\*\*)?(?:intentionally\s+)?{_STATUS}(?:\*\*)?\s*(?::|$)"
+
+# A bare artifact type is not a reference. Look for a name, target or link.
+_KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
+_NAME = r"(?:`[^`\s]+`|\b\w+[-_./]\w+\b)"
+_TARGET = r"(?:[ \t]+(?:on|for)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]"
+_OWNED = (
+    r"(?i)\b(?:PR[ \t]*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
+    rf"|{_NAME}[ \t]+{_KIND}|{_KIND}[ \t]+{_NAME}"
+    rf"|{_KIND}{_TARGET}"
+    rf"|\[{_KIND}\]\([^\s)]+\)"
+)
+
+
+def _corrective_actions(text: str) -> str:
+    """Keep inline or multiline actions, including their status subheadings."""
+    body = []
+    in_actions = False
+    for line in _FENCE.sub("\n", text).splitlines():
+        line = line.strip()
+        section = _SECTION.match(line)
+        if section:
+            in_actions = section[1].lower() == "corrective actions"
+            line = section[2] or ""
+        elif re.match(r"^#{1,6}\s", line) and not re.match(_STATUS_HEADING, line):
+            in_actions = False
+        if in_actions:
+            body.append(line)
+    return "\n".join(body)
 
 
 def grade_note(text: str) -> tuple[bool, float, list[str]]:
@@ -38,9 +72,10 @@ def grade_note(text: str) -> tuple[bool, float, list[str]]:
             fails.append(f"missing-heading:{h}")
     if not re.search(_TS, text):
         fails.append("missing-timestamp")
-    if not re.search(r"(?i)completed|pending|deferred", text):
+    actions = _corrective_actions(text)
+    if not re.search(_STATUS, actions, re.I):
         fails.append("actions-not-split")
-    if not re.search(_OWNED, text):
+    if not re.search(_OWNED, actions):
         fails.append("actions-not-owned")
     for b in _BLAME:
         if re.search(rf"(?i){b}", text):
@@ -50,7 +85,7 @@ def grade_note(text: str) -> tuple[bool, float, list[str]]:
         fails.append("possible-secret")
     if len(text.splitlines()) > 60:
         fails.append("too-long")
-    for m in re.finditer(r"```[\s\S]*?```", text):
+    for m in _FENCE.finditer(text):
         if len(m.group(0).split("\n")) > 15:
             fails.append("log-dump")
             break

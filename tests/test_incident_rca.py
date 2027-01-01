@@ -1,0 +1,97 @@
+"""Offline parity checks. Run with python3 -m unittest discover -s tests (requires pwsh)."""
+
+import json
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+# Load the actual reward without installing SkillOpt or enabling rollout.
+with patch.dict("sys.modules", {
+    "skillopt.datasets.base": SimpleNamespace(BatchSpec=object),
+    "skillopt.envs.base": SimpleNamespace(EnvAdapter=object),
+    "skillopt.envs.incidentrca.loader": SimpleNamespace(IncidentRCALoader=None),
+    "skillopt.model": SimpleNamespace(chat_target_messages=None),
+}):
+    grade_note = runpy.run_path(ROOT / "skillopt-env/incidentrca/adapter.py")["grade_note"]
+
+
+def note(actions, gap="Signal absent.", lessons="## Lessons\nMeasure queue age."):
+    return f"""## Summary
+Worker stopped.
+## Impact
+Jobs delayed.
+## Timeline
+10:00 UTC
+## Root Cause
+Worker offline.
+## Detection Gap
+{gap}
+{actions}
+{lessons}"""
+
+
+class ActionTests(unittest.TestCase):
+    def check_note(self, text, *expected):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "synthetic.md"
+            path.write_bytes(text.encode())
+            process = subprocess.run(
+                ["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                 ROOT / "scripts/grade-incident-rca.ps1", "-Path", path],
+                text=True, capture_output=True, timeout=15,
+            )
+        self.assertEqual(process.stderr, "")
+        result = json.loads(process.stdout)
+        passed, soft, fails = grade_note(text)
+        self.assertEqual((result["pass"], result["fails"]), (passed, fails))
+        self.assertEqual(process.returncode, int(bool(expected)))
+        self.assertEqual((passed, fails), (not expected, list(expected)))
+        self.assertAlmostEqual(soft, (13 - len(expected)) / 13)
+
+    def test_unrelated_evidence(self):
+        actions = "## Corrective Actions\nPending: follow up."
+        for gap in ("No alert", "Did not investigate", "See OPS-42 and PR #7."):
+            with self.subTest(gap=gap):
+                self.check_note(note(actions, gap), "actions-not-owned")
+        for tail in ("## Lessons\nPR #7", "Lessons: PR #7", "**Lessons:** PR #7",
+                     "Lessons Learned:\nPR #7", "## Appendix\nPR #7\n## Lessons",
+                     "## Pending discussions\nPR #7\n## Lessons",
+                     "```\nPR #7\n```\n## Lessons"):
+            with self.subTest(tail=tail):
+                self.check_note(note(actions, lessons=tail), "actions-not-owned")
+
+    def test_missing_action_evidence(self):
+        for text, expected in (
+            (note("## Corrective Actions\nPR #7", gap="Review completed."), ["actions-not-split"]),
+            (note("## Corrective Actions\nUncompleted PR #7."), ["actions-not-split"]),
+            (note("Discuss Corrective Actions in pending PR #7."),
+             ["actions-not-split", "actions-not-owned"]),
+            (note("## Corrective Actions", lessons="## Lessons\nPending: PR #7."),
+             ["actions-not-split", "actions-not-owned"]),
+        ):
+            with self.subTest(text=text):
+                self.check_note(text, *expected)
+
+    def test_false_references(self):
+        for action in ("Investigate.", "Improve monitoring.", "No alert.", "Add a gate.",
+                       "No alert for delays.", "Alert: TBD.", "PR #", "docs/",
+                       "XOPS-1 OPS-2x APR #3 mydocs/page"):
+            with self.subTest(action=action):
+                self.check_note(note(f"## Corrective Actions\nPending: {action}"), "actions-not-owned")
+
+    def test_owned(self):
+        for action in ("Merged PR #7.", "Filed OPS-42.", "Updated docs/jobs.md.",
+                       "Updated the `restart` runbook.", "Edited [runbook](jobs.md).",
+                       "Added queue-age alert.", "Enabled monitor `job_lag`.",
+                       "Set a monitor for job delay.", "Created DLQ: failed-jobs.",
+                       "Added gate on worker readiness."):
+            with self.subTest(action=action):
+                self.check_note(note(f"## Corrective Actions\n### Completed\n- {action}"))
+        self.check_note(note("**Corrective Actions:** Deferred: OPS-42.").replace("\n", "\r\n"))
+        self.check_note(note("corrective actions\nPending: pr#7.", lessons="",
+                             gap="Signal absent.\n## Lessons\nMeasure queue age."))

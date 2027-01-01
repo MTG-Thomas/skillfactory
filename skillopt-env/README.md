@@ -10,6 +10,19 @@ Reward parity verified 2026-09-16: Python grade_note == grade-incident-rca.ps1
 on good-example (PASS), bad-example (FAIL 10), skill-spark.t1 (PASS),
 baseline-spark.t3 (FAIL 1). See tmp-upstream/parity-check.out (scratch).
 
+## Offline grader checks
+
+Run `python3 -m unittest discover -s tests -v` from the repository root with
+`pwsh` installed. The tests use synthetic notes and stub the SkillOpt imports.
+They compare the PowerShell result and exit code with Python's `grade_note`
+and check the soft score without a provider or corpus.
+
+Both action checks look inside `Corrective Actions` only. Include a status
+(`completed`, `pending` or `deferred`) and an artifact reference such as
+`PR #7`, `OPS-42`, `docs/jobs.md`, `queue-age alert` or `monitor for job delay`.
+This is a section-level shape check. It cannot verify the artifact's state
+or establish that every action has an owner.
+
 ## Endpoint correction (2026-09-16, from https://opencode.ai/docs/go/)
 Muse Spark serves ONLY /v1/responses, not /v1/chat/completions, so
 SkillOpt openai_compatible backend cannot drive it directly (500s).
