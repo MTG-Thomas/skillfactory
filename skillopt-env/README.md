@@ -36,6 +36,17 @@ train.py incidentrca registration had broken try/except nesting; repaired to seq
 adapter now takes gradient/optimizer init params (analyst_workers, failure_only, minibatch_size, edit_budget) or base reflect crashes. Fixed in owned adapter and mirrored.
 split/ is gitignored scratch: train = 4 train cases, val = 2 validation cases, test = empty. Rebuild from corpora.
 
+## Incident case selection
+
+`load_split_items` reads the selected directory's Markdown prompts in filename
+order. It reserves `good-example.md` and `bad-example.md` for grader checks.
+`load_raw_items` takes a corpus root and reads only its `train/` directory.
+Use explicit splits for held-out evaluation. A root without `train/` yields no
+raw items.
+
+Run `python3 -m unittest discover -s tests -p test_incident_loader.py` from the
+repository root to check selection offline with Python alone.
+
 ## Checking note scores locally
 
 From the repository root, run `python -m unittest discover -s tests -p test_grade_note.py`.

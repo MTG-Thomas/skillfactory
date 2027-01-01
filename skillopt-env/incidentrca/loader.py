@@ -6,6 +6,10 @@ from pathlib import Path
 from skillopt.datasets.base import SplitDataLoader
 
 
+# The proof corpus stores these grader fixtures alongside training prompts.
+_GRADER_EXAMPLES = {"good-example.md", "bad-example.md"}
+
+
 def _normalize_item(path: Path) -> dict:
     stem = path.stem
     prefix = stem.split("-")[0] if "-" in stem else "misc"
@@ -18,14 +22,12 @@ def _normalize_item(path: Path) -> dict:
 
 class IncidentRCALoader(SplitDataLoader):
     def load_split_items(self, split_path: str) -> list[dict]:
-        path = Path(split_path)
-        return [_normalize_item(p) for p in sorted(path.glob("*.md"))]
+        return [
+            _normalize_item(p)
+            for p in sorted(Path(split_path).glob("*.md"))
+            if p.name not in _GRADER_EXAMPLES and p.is_file()
+        ]
 
     def load_raw_items(self, data_path: str) -> list[dict]:
-        path = Path(data_path)
-        items: list[dict] = []
-        for sub in ("train", "validation", "test", "val"):
-            d = path / sub
-            if d.is_dir():
-                items.extend(_normalize_item(p) for p in sorted(d.glob("*.md")))
-        return items
+        # Raw items can be re-split for training. Keep held-out cases separate.
+        return self.load_split_items(str(Path(data_path) / "train"))
