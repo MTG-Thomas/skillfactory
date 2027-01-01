@@ -52,7 +52,8 @@ class GradeNoteTests(unittest.TestCase):
 
     def test_each_check_is_worth_one_fourteenth(self):
         cases = [
-            (NOTE.replace(h, ""), f"missing-heading:{h}") for h in HEADINGS
+            (NOTE.replace(h, ""), f"missing-heading:{h}")
+            for h in HEADINGS if h != "Corrective Actions"
         ] + [
             (NOTE.replace("07:15 UTC", ""), "missing-timestamp"),
             (NOTE.replace("Pending", ""), "actions-not-split"),
@@ -65,6 +66,11 @@ class GradeNoteTests(unittest.TestCase):
         for text, reason in cases:
             with self.subTest(reason=reason):
                 self.assertEqual(grade_note(text), (False, 13 / 14, [reason]))
+
+    def test_action_checks_require_the_corrective_actions_heading(self):
+        text = NOTE.replace("Corrective Actions", "")
+        failures = ["missing-heading:Corrective Actions", "actions-not-split", "actions-not-owned"]
+        self.assertEqual(grade_note(text), (False, 11 / 14, failures))
 
     def test_zero_and_one_passing_check_keep_ordered_failures(self):
         text = pad_to_lines("lazy\nsk-test-\n" + fence(16), 61)

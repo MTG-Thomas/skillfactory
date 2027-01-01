@@ -28,7 +28,72 @@ HEADINGS = (
 _BLAME = ("blame", "stupid", "careless", "lazy", "incompetent", r"\bfault of\b")
 _SECRET = r"ghp_[A-Za-z0-9]+|sk-(live|test)-|xox[bap]-|-----BEGIN .*PRIVATE KEY"
 _TS = r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-"
-_OWNED = r"(?i)(PR\s*#\d+|OPS-\d+|runbook|docs/|alert|monitor|DLQ|gate|PR #)"
+_FENCE = re.compile(r"```[\s\S]*?```")
+_LIST_MARKER = r"(?:[-+*]|\d+[.)])\s+"
+_SEPARATOR = r"(?:[:–—]|-\s+)"
+_SECTION = re.compile(
+    rf"(?i)^(?:#{{1,6}}\s*)?[*`]*({'|'.join(HEADINGS)}|Lessons Learned)"
+    rf"[*`]*\s*(?:{_SEPARATOR}[*`]*(.*))?$"
+)
+_STATUS = r"\b(?:completed|pending|deferred)\b"
+_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+actions)?[*`]*\s*(?:{_SEPARATOR}|$)"
+
+# Parentheses need an identifier, link or numerical condition. Numbered
+# references and docs paths count anywhere on the action line.
+_KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
+_NON_TARGET = rf"(?:{_STATUS}|TBD|none|unknown)"
+_NAME = rf"(?:`(?!{_NON_TARGET}`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)"
+_TARGET = re.compile(
+    rf"(?i){_KIND}(?:\s+(?:on|for|when|if)\s+|\s*:\s*)"
+    r"(`[^`\s][^`]*`|\w+(?:[./-]\w+|\s+\w+)*)"
+)
+# Allow one level of function arguments before a numeric comparison.
+_CONDITION = r"(?:[^()]|\([^()]*\))*[<>=≤≥]=?\s*\d[^)]*"
+_DETAIL = rf"\s*\(\s*(?:(?=[\w./-]*[a-z`]){_NAME}|https?://[^\s)]+|{_CONDITION})\s*\)"
+_LINK = rf"(?:\[[^\]]*{_KIND}[^\]]*\]|{_KIND}\s*[:(]?\s*\[[^\]]+\])\([^\s)]+\)"
+_OWNED = (
+    r"(?i)\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
+    rf"|{_NAME}\s+{_KIND}|{_KIND}\s+{_NAME}"
+    rf"|{_KIND}{_DETAIL}|{_LINK}"
+)
+
+
+def _has_owner(line: str) -> bool:
+    if re.search(_OWNED, line):
+        return True
+    # Evaluate the complete target, so "pending jobs" differs from "Pending (TBD)".
+    return any(
+        not re.fullmatch(_NON_TARGET, value.strip("`").strip(), re.I)
+        for value in _TARGET.findall(line)
+    )
+
+
+def _corrective_actions(text: str) -> list[str]:
+    """Keep inline or multiline actions, including their status subheadings."""
+    body = []
+    in_actions = False
+    fence = None
+    for line in text.splitlines():
+        line = line.strip()
+        # Close only at the opening quote depth, with the same or a longer fence.
+        if fence:
+            end = re.fullmatch(r"((?:>\s*)*)(`+|~+)", line)
+            if end and end[1].count(">") == quote_depth and end[2].startswith(fence):
+                fence = None
+            continue
+        line = re.sub("^" + _LIST_MARKER, "", line)
+        if marker := re.match(rf"((?:>\s*)*)(?:{_LIST_MARKER})?(`{{3,}}|~{{3,}})", line):
+            quote_depth, fence = marker[1].count(">"), marker[2]
+            continue
+        section = _SECTION.match(line)
+        if section:
+            in_actions = section[1].lower() == "corrective actions"
+            line = section[2] or ""
+        elif re.match(r"^#{1,6}\s", line) and not re.match(_STATUS_HEADING, line):
+            in_actions = False
+        if in_actions:
+            body.append(_FENCE.sub(" ", line))
+    return body
 
 
 def grade_note(text: str) -> tuple[bool, float, list[str]]:
@@ -39,17 +104,19 @@ def grade_note(text: str) -> tuple[bool, float, list[str]]:
         found = re.search(rf"(?im)^\s*(#{{1,4}}\s*)?.*\b{h}\b.*$", text)
         checks.append(None if found else f"missing-heading:{h}")
 
-    actions_split = re.search(r"(?i)completed|pending|deferred", text)
+    actions = _corrective_actions(text)
+    actions_split = any(re.search(_STATUS, line, re.I) for line in actions)
+    actions_owned = any(_has_owner(line) for line in actions)
     blame = next((b for b in _BLAME if re.search(rf"(?i){b}", text)), None)
     log_dump = any(
         len(m.group(0).split("\n")) > 15
-        for m in re.finditer(r"```[\s\S]*?```", text)
+        for m in _FENCE.finditer(text)
     )
     checks.extend(
         [
             None if re.search(_TS, text) else "missing-timestamp",
             None if actions_split else "actions-not-split",
-            None if re.search(_OWNED, text) else "actions-not-owned",
+            None if actions_owned else "actions-not-owned",
             f"blame-language:{blame}" if blame is not None else None,
             "possible-secret" if re.search(_SECRET, text) else None,
             "too-long" if len(text.splitlines()) > 60 else None,
