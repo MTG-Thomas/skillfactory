@@ -59,25 +59,31 @@ class ActionTests(unittest.TestCase):
             with self.subTest(gap=gap):
                 self.check_note(note(actions, gap), "actions-not-owned")
         for tail in ("## Lessons\nPR #7", "Lessons: PR #7", "**Lessons:** PR #7",
-                     "- `Lessons`: See PR #7.",
+                     "- `Lessons`: See PR #7.", "- `Lessons` — See PR #7.",
+                     "1. **Lessons** – See PR #7.", "Lessons - See PR #7.",
                      "Lessons Learned:\nPR #7", "## Appendix\nPR #7\n## Lessons",
-                     "## Pending discussions\nPR #7\n## Lessons"):
+                     "## Pending discussions\nPR #7\n## Lessons",
+                     "## Pending-notes\nPR #7\n## Lessons"):
             with self.subTest(tail=tail):
                 self.check_note(note(actions, lessons=tail), "actions-not-owned")
 
     def test_fenced_examples(self):
         for example in ("```\nPR #7\n```", "~~~text\nPR #7\n~~~",
-                        "````md\n```\nPR #7\n```\n````", "Example: ```PR #7```"):
+                        "````md\n```\nPR #7\n```\n````", "Example: ```PR #7```",
+                        "- ```text\n  PR #7\n  ```", "1. ~~~text\n   PR #7\n   ~~~"):
             with self.subTest(example=example):
                 self.check_note(note(f"## Corrective Actions\nPending: follow up.\n{example}"),
                                 "actions-not-owned")
         self.check_note(note("## Corrective Actions\n~~~\n## Lessons\n~~~~\nPending: PR #7."))
+        self.check_note(note("## Corrective Actions\n- ```text\n  ## Lessons\n  ```\nPending: PR #7."))
 
     def test_missing_action_evidence(self):
         for text, expected in (
             (note("## Corrective Actions\nPR #7", gap="Review completed."), ["actions-not-split"]),
             (note("## Corrective Actions\nUncompleted PR #7."), ["actions-not-split"]),
             (note("Discuss Corrective Actions in pending PR #7."),
+             ["actions-not-split", "actions-not-owned"]),
+            (note("Corrective Actions-related reading: Pending PR #7."),
              ["actions-not-split", "actions-not-owned"]),
             (note("## Corrective Actions", lessons="## Lessons\nPending: PR #7."),
              ["actions-not-split", "actions-not-owned"]),
@@ -87,7 +93,10 @@ class ActionTests(unittest.TestCase):
 
     def test_false_references(self):
         for action in ("Investigate.", "Improve monitoring.", "No alert.", "Add a gate.",
-                       "No alert for delays.", "Alert: TBD.", "PR #", "docs/",
+                       "No alert for delays.", "Alert: TBD.", "Gate (TBD).", "PR #", "docs/",
+                       "Add a gate (pending).", "Add a gate. Review timing (after lunch).",
+                       "Add a gate. Review [timing](schedule.md).",
+                       "Add a gate.\n- Review timing (after lunch).",
                        "XOPS-1 OPS-2x APR #3 mydocs/page"):
             with self.subTest(action=action):
                 self.check_note(note(f"## Corrective Actions\nPending: {action}"), "actions-not-owned")
@@ -106,7 +115,9 @@ class ActionTests(unittest.TestCase):
 
     def test_rubric_examples(self):
         for action in ("Updated [Worker restart runbook](https://example.org/runbooks/worker).",
-                       "Added an alert when queue age exceeds 5 minutes."):
+                       "Updated runbook: [Worker restart](https://example.org/runbooks/worker).",
+                       "Added an alert when queue age exceeds 5 minutes.",
+                       "Added queue age alert (oldest job > 5 min)."):
             with self.subTest(action=action):
                 self.check_note(note(f"## Corrective Actions\nCompleted: {action}"))
 
@@ -121,6 +132,7 @@ class ActionTests(unittest.TestCase):
 
     def test_status_subheading(self):
         self.check_note(note("## Corrective Actions\n### Completed actions\n- Merged PR #7."))
+        self.check_note(note("- `Corrective Actions` — Pending: PR #7."))
 
     def test_line_endings(self):
         text = note("## Corrective Actions\nCompleted: Merged PR #7.")

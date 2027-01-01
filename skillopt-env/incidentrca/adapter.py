@@ -29,26 +29,28 @@ _BLAME = ("blame", "stupid", "careless", "lazy", "incompetent", r"\bfault of\b")
 _SECRET = r"ghp_[A-Za-z0-9]+|sk-(live|test)-|xox[bap]-|-----BEGIN .*PRIVATE KEY"
 _TS = r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-"
 _FENCE = re.compile(r"```[\s\S]*?```")
+_SEPARATOR = r"(?:[:–—]|-\s+)"
 _SECTION = re.compile(
-    rf"(?i)^(?:#{{1,6}}\s*|[-+*]\s+)?[*`]*({'|'.join(HEADINGS)}|Lessons Learned)"
-    r"[*`]*\s*(?::[*`]*(.*))?$"
+    rf"(?i)^(?:#{{1,6}}\s*)?[*`]*({'|'.join(HEADINGS)}|Lessons Learned)"
+    rf"[*`]*\s*(?:{_SEPARATOR}[*`]*(.*))?$"
 )
 _STATUS = r"\b(?:completed|pending|deferred)\b"
-_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+actions)?[*`]*\s*(?::|$)"
+_STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+actions)?[*`]*\s*(?:{_SEPARATOR}|$)"
 
-# A bare artifact type is not a reference. Look for a name, target or link.
+# An artifact needs a name, target, link or parenthesized detail on its own line.
 _KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
 _NAME = r"(?:`[^`\s]+`|\b\w+[-_./]\w+\b)"
-_TARGET = r"(?:[ \t]+(?:on|for|when|if)[ \t]+|[ \t]*:[ \t]*)(?!(?:TBD|none|unknown)\b)[`\w]"
+_TARGET = r"(?:\s+(?:on|for|when|if)\s+|\s*:\s*)(?!(?:TBD|none|unknown)\b)[`\w]"
+_DETAIL = rf"\s*\((?!(?:TBD|none|unknown|{_STATUS})\s*\))[^\s)][^)]*\)"
+_LINK = rf"(?:\[[^\]]*{_KIND}[^\]]*\]|{_KIND}\s*:?\s*\[[^\]]+\])\([^\s)]+\)"
 _OWNED = (
-    r"(?i)\b(?:PR[ \t]*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
-    rf"|{_NAME}[ \t]+{_KIND}|{_KIND}[ \t]+{_NAME}"
-    rf"|{_KIND}{_TARGET}"
-    rf"|\[[^\]\n]*{_KIND}[^\]\n]*\]\([^\s)]+\)"
+    r"(?i)\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
+    rf"|{_NAME}\s+{_KIND}|{_KIND}\s+{_NAME}"
+    rf"|{_KIND}(?:{_TARGET}|{_DETAIL})|{_LINK}"
 )
 
 
-def _corrective_actions(text: str) -> str:
+def _corrective_actions(text: str) -> list[str]:
     """Keep inline or multiline actions, including their status subheadings."""
     body = []
     in_actions = False
@@ -60,6 +62,7 @@ def _corrective_actions(text: str) -> str:
             if line.startswith(fence) and not line.strip(fence[0]):
                 fence = None
             continue
+        line = re.sub(r"^(?:[-+*]|\d+[.)])\s+", "", line)
         if marker := re.match(r"`{3,}|~{3,}", line):
             fence = marker[0]
             continue
@@ -71,7 +74,7 @@ def _corrective_actions(text: str) -> str:
             in_actions = False
         if in_actions:
             body.append(_FENCE.sub(" ", line))
-    return "\n".join(body)
+    return body
 
 
 def grade_note(text: str) -> tuple[bool, float, list[str]]:
@@ -82,9 +85,9 @@ def grade_note(text: str) -> tuple[bool, float, list[str]]:
     if not re.search(_TS, text):
         fails.append("missing-timestamp")
     actions = _corrective_actions(text)
-    if not re.search(_STATUS, actions, re.I):
+    if not any(re.search(_STATUS, line, re.I) for line in actions):
         fails.append("actions-not-split")
-    if not re.search(_OWNED, actions):
+    if not any(re.search(_OWNED, line) for line in actions):
         fails.append("actions-not-owned")
     for b in _BLAME:
         if re.search(rf"(?i){b}", text):
