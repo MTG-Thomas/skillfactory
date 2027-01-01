@@ -22,10 +22,18 @@ def _normalize_item(path: Path) -> dict:
 
 class IncidentRCALoader(SplitDataLoader):
     def load_split_items(self, split_path: str) -> list[dict]:
+        directory = Path(split_path)
+        training = directory.name == "train"
+        # Evaluation can use a val -> validation alias. Training must stay local
+        # to the corpus so a link cannot bring in answers or held-out prompts.
+        if training and (directory.parent.is_symlink() or directory.is_symlink()):
+            return []
         return [
             _normalize_item(p)
-            for p in sorted(Path(split_path).glob("*.md"))
-            if p.name not in _GRADER_EXAMPLES and p.is_file()
+            for p in sorted(directory.glob("*.md"))
+            if p.name not in _GRADER_EXAMPLES
+            and not (training and p.is_symlink())
+            and p.is_file()
         ]
 
     def load_raw_items(self, data_path: str) -> list[dict]:

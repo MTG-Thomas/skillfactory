@@ -26,17 +26,18 @@ class IncidentLoaderTests(unittest.TestCase):
 
     def write(self, name, text):
         path = self.root / name
-        path.parent.mkdir(exist_ok=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
 
-    def test_proof_training_split_contains_only_case_prompts(self):
+    def test_proof_training_split_excludes_grader_examples(self):
         train = ROOT / "corpora/lightweight-incident-rca/train"
-        cases = sorted(train.glob("case-*.md"))
-        self.assertTrue(cases)
-        self.assertEqual(self.loader.load_split_items(str(train)), [
-            {"id": p.stem, "input": p.read_text(encoding="utf-8"), "task_type": "case"}
-            for p in cases
-        ])
+        files = {p.name for p in train.glob("*.md") if not p.is_symlink() and p.is_file()}
+        prompts = [train / name for name in sorted(files - {"good-example.md", "bad-example.md"})]
+        self.assertTrue(prompts)
+        items = self.loader.load_split_items(str(train))
+        self.assertEqual([item["id"] for item in items], [p.stem for p in prompts])
+        self.assertEqual([item["input"] for item in items],
+                         [p.read_text(encoding="utf-8") for p in prompts])
 
     def test_raw_pool_keeps_custom_ids_and_excludes_examples_and_held_out_splits(self):
         self.write("train/retry.md", "Worker retried a malformed job. Write an RCA.")
@@ -61,6 +62,37 @@ class IncidentLoaderTests(unittest.TestCase):
                     {"id": "val-01-delay", "input": f"Queue lag in {split}.", "task_type": "val"}
                 ])
         self.assertEqual(self.loader.load_raw_items(str(self.root)), [])
+
+    def test_training_ignores_links_to_held_out_cases_and_grader_answers(self):
+        self.write("train/retry.md", "Worker retried a malformed job.")
+        self.write("train/good-example.md", "Example answer.")
+        self.write("validation/lag.md", "Held-out queue delay.")
+        train = self.root / "train"
+        (train / "linked.md").symlink_to("../validation/lag.md")
+        (train / "answer.md").symlink_to("good-example.md")
+        expected = [{"id": "retry", "input": "Worker retried a malformed job.",
+                     "task_type": "misc"}]
+        self.assertEqual(self.loader.load_raw_items(str(self.root)), expected)
+        self.assertEqual(self.loader.load_split_items(str(train)), expected)
+
+    def test_linked_train_directory_cannot_import_validation(self):
+        self.write("validation/lag.md", "Held-out queue delay.")
+        train = self.root / "train"
+        train.symlink_to("validation", target_is_directory=True)
+        self.assertEqual(self.loader.load_raw_items(str(self.root)), [])
+        self.assertEqual(self.loader.load_split_items(str(train)), [])
+        # An explicitly selected evaluation alias can still point to validation.
+        val = self.root / "val"
+        val.symlink_to("validation", target_is_directory=True)
+        self.assertEqual(self.loader.load_split_items(str(val)), [
+            {"id": "lag", "input": "Held-out queue delay.", "task_type": "misc"}
+        ])
+
+    def test_raw_pool_ignores_a_linked_corpus_root(self):
+        self.write("corpus/train/retry.md", "Worker retried a malformed job.")
+        alias = self.root / "alias"
+        alias.symlink_to("corpus", target_is_directory=True)
+        self.assertEqual(self.loader.load_raw_items(str(alias)), [])
 
     def test_exclusions_apply_before_reading_prompts(self):
         self.write("train/case-01-ci.md", "CI failed after an upgrade.")

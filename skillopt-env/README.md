@@ -41,8 +41,10 @@ split/ is gitignored scratch: train = 4 train cases, val = 2 validation cases, t
 `load_split_items` reads the selected directory's Markdown prompts in filename
 order. It reserves `good-example.md` and `bad-example.md` for grader checks.
 `load_raw_items` takes a corpus root and reads only its `train/` directory.
-Use explicit splits for held-out evaluation. A root without `train/` yields no
-raw items.
+Both paths ignore symbolic links among training prompts. A missing `train/`,
+a symlink at `train/` or a symlink at the corpus root yields no training items.
+Use explicit splits for held-out evaluation. A `val/` link to `validation/`
+still works for evaluation.
 
 Run `python3 -m unittest discover -s tests -p test_incident_loader.py` from the
 repository root to check selection offline with Python alone.
