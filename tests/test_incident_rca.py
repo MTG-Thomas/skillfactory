@@ -77,6 +77,17 @@ class ActionTests(unittest.TestCase):
         self.check_note(note("## Corrective Actions\n~~~\n## Lessons\n~~~~\nPending: PR #7."))
         self.check_note(note("## Corrective Actions\n- ```text\n  ## Lessons\n  ```\nPending: PR #7."))
 
+    def test_quoted_fences(self):
+        for example in ("> ```text\n> Completed: PR #7\n> ```",
+                        "> > ~~~\n> > Pending: OPS-42\n> > ~~~",
+                        "> - ```text\n>   Pending: PR #7\n>   ```",
+                        "```\n> ```\nCompleted: PR #7\n> ```\n```"):
+            actions = f"## Corrective Actions\nExample only:\n{example}"
+            with self.subTest(example=example, real_action=False):
+                self.check_note(note(actions), "actions-not-split", "actions-not-owned")
+            with self.subTest(example=example, real_action=True):
+                self.check_note(note(actions + "\nDeferred: OPS-51."))
+
     def test_missing_action_evidence(self):
         for text, expected in (
             (note("## Corrective Actions\nPR #7", gap="Review completed."), ["actions-not-split"]),
@@ -94,12 +105,20 @@ class ActionTests(unittest.TestCase):
     def test_false_references(self):
         for action in ("Investigate.", "Improve monitoring.", "No alert.", "Add a gate.",
                        "No alert for delays.", "Alert: TBD.", "Gate (TBD).", "PR #", "docs/",
-                       "Add a gate (pending).", "Add a gate. Review timing (after lunch).",
+                       "Add a gate (pending).", "Add a gate (after lunch).",
+                       "Gate (1.5).", "Gate (`pending`).", "Gate (`TBD`).", "Gate: Pending. Follow up.",
+                       "Add an alert (details TBD).", "Add a gate (after 1.5 hours).",
+                       "Add a gate. Review timing (after lunch).",
                        "Add a gate. Review [timing](schedule.md).",
                        "Add a gate.\n- Review timing (after lunch).",
                        "XOPS-1 OPS-2x APR #3 mydocs/page"):
             with self.subTest(action=action):
                 self.check_note(note(f"## Corrective Actions\nPending: {action}"), "actions-not-owned")
+
+    def test_status_is_not_a_target(self):
+        for status in ("Pending", "Completed", "Deferred"):
+            with self.subTest(status=status):
+                self.check_note(note(f"## Corrective Actions\nGate: {status}."), "actions-not-owned")
 
     def test_owned(self):
         for action in ("Merged PR #7.", "Filed OPS-42.", "Updated docs/jobs.md.",
@@ -117,7 +136,13 @@ class ActionTests(unittest.TestCase):
         for action in ("Updated [Worker restart runbook](https://example.org/runbooks/worker).",
                        "Updated runbook: [Worker restart](https://example.org/runbooks/worker).",
                        "Added an alert when queue age exceeds 5 minutes.",
-                       "Added queue age alert (oldest job > 5 min)."):
+                       "Added queue age alert (oldest job > 5 min).",
+                       "Added alert (queue_age_seconds).", "Updated runbook (`restart`).",
+                       "Updated runbook (https://example.org/queues).",
+                       "Updated runbook ([Worker restart](jobs.md)).",
+                       "Added monitor (worker.queue.age).", "Added alert (queue-age-p95).",
+                       "Tracked gate (OPS-42).", "Added monitor (latency >= 300 ms).",
+                       "Monitor: pending-jobs."):
             with self.subTest(action=action):
                 self.check_note(note(f"## Corrective Actions\nCompleted: {action}"))
 

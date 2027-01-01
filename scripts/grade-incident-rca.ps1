@@ -18,6 +18,7 @@ if ($text -notmatch "\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-") { $
 
 # Keep inline or multiline actions, including their status subheadings.
 $fencePattern = '```[\s\S]*?```'
+$listMarker = '(?:[-+*]|\d+[.)])\s+'
 $separator = '(?:[:–—]|-\s+)'
 $section = '^(?:#{1,6}\s*)?[*`]*(' + ($headings -join '|') + '|Lessons Learned)[*`]*\s*(?:' + $separator + '[*`]*(.*))?$'
 $status = '\b(?:completed|pending|deferred)\b'
@@ -28,12 +29,14 @@ $actions = foreach ($raw in $text -split '\r\n?|\n') {
   $line = $raw.Trim()
   # A closing fence must use the same marker at least as many times.
   if ($fence) {
+    if ($quoted) { $line = $line -replace '^(?:>\s*)+', '' }
     if ($line.StartsWith($fence) -and $line.Trim($fence[0]) -eq '') { $fence = $null }
     continue
   }
-  $line = $line -replace '^(?:[-+*]|\d+[.)])\s+', ''
-  if ($line -match '^`{3,}|^~{3,}') {
-    $fence = $Matches[0]
+  $line = $line -replace ('^' + $listMarker), ''
+  if ($line -match ('^((?:>\s*)*)(?:' + $listMarker + ')?(`{3,}|~{3,})')) {
+    $quoted = $Matches[1]
+    $fence = $Matches[2]
     continue
   }
   if ($line -match $section) {
@@ -45,12 +48,16 @@ $actions = foreach ($raw in $text -split '\r\n?|\n') {
   if ($inActions) { $line -replace $fencePattern, ' ' }
 }
 
-# An artifact needs a name, target, link or parenthesized detail on its own line.
+# Parentheses need an identifier, link or numerical condition. Numbered
+# references and docs paths count anywhere on the action line.
 $kind = '(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b'
-$name = '(?:`[^`\s]+`|\b\w+[-_./]\w+\b)'
-$target = '(?:\s+(?:on|for|when|if)\s+|\s*:\s*)(?!(?:TBD|none|unknown)\b)[`\w]'
-$detail = "\s*\((?!(?:TBD|none|unknown|${status})\s*\))[^\s)][^)]*\)"
-$link = "(?:\[[^\]]*${kind}[^\]]*\]|${kind}\s*:?\s*\[[^\]]+\])\([^\s)]+\)"
+$placeholder = '(?:TBD|none|unknown)\b'
+$name = '(?:`(?!(?:' + $status + '|' + $placeholder + ')`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)'
+$target = '(?:\s+(?:on|for|when|if)\s+|\s*:\s*)' +
+  '(?!`?(?:' + $placeholder + '|' + $status + '`?(?:\W*$|[.,;!?]\s)))[`\w]'
+$condition = '[^)]*[<>=≤≥]=?\s*\d[^)]*'
+$detail = '\s*\(\s*(?:(?=[\w./-]*[a-z`])' + $name + "|https?://[^\s)]+|${condition})\s*\)"
+$link = "(?:\[[^\]]*${kind}[^\]]*\]|${kind}\s*[:(]?\s*\[[^\]]+\])\([^\s)]+\)"
 $owned = '\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b' +
   "|${name}\s+${kind}|${kind}\s+${name}" +
   "|${kind}(?:${target}|${detail})|${link}"

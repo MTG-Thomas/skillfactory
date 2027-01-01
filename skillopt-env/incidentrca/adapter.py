@@ -29,6 +29,7 @@ _BLAME = ("blame", "stupid", "careless", "lazy", "incompetent", r"\bfault of\b")
 _SECRET = r"ghp_[A-Za-z0-9]+|sk-(live|test)-|xox[bap]-|-----BEGIN .*PRIVATE KEY"
 _TS = r"\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}\s*(EDT|EST|UTC)|2026-"
 _FENCE = re.compile(r"```[\s\S]*?```")
+_LIST_MARKER = r"(?:[-+*]|\d+[.)])\s+"
 _SEPARATOR = r"(?:[:–—]|-\s+)"
 _SECTION = re.compile(
     rf"(?i)^(?:#{{1,6}}\s*)?[*`]*({'|'.join(HEADINGS)}|Lessons Learned)"
@@ -37,12 +38,18 @@ _SECTION = re.compile(
 _STATUS = r"\b(?:completed|pending|deferred)\b"
 _STATUS_HEADING = rf"(?i)^#{{1,6}}\s+[*`]*(?:intentionally\s+)?{_STATUS}(?:\s+actions)?[*`]*\s*(?:{_SEPARATOR}|$)"
 
-# An artifact needs a name, target, link or parenthesized detail on its own line.
+# Parentheses need an identifier, link or numerical condition. Numbered
+# references and docs paths count anywhere on the action line.
 _KIND = r"(?<!\bno\s)\b(?:runbook|alert|monitor|DLQ|gate)\b"
-_NAME = r"(?:`[^`\s]+`|\b\w+[-_./]\w+\b)"
-_TARGET = r"(?:\s+(?:on|for|when|if)\s+|\s*:\s*)(?!(?:TBD|none|unknown)\b)[`\w]"
-_DETAIL = rf"\s*\((?!(?:TBD|none|unknown|{_STATUS})\s*\))[^\s)][^)]*\)"
-_LINK = rf"(?:\[[^\]]*{_KIND}[^\]]*\]|{_KIND}\s*:?\s*\[[^\]]+\])\([^\s)]+\)"
+_PLACEHOLDER = r"(?:TBD|none|unknown)\b"
+_NAME = rf"(?:`(?!(?:{_STATUS}|{_PLACEHOLDER})`)[^`\s]+`|\b\w+[-_./][\w./-]*\w\b)"
+_TARGET = (
+    r"(?:\s+(?:on|for|when|if)\s+|\s*:\s*)"
+    rf"(?!`?(?:{_PLACEHOLDER}|{_STATUS}`?(?:\W*$|[.,;!?]\s)))[`\w]"
+)
+_CONDITION = r"[^)]*[<>=≤≥]=?\s*\d[^)]*"
+_DETAIL = rf"\s*\(\s*(?:(?=[\w./-]*[a-z`]){_NAME}|https?://[^\s)]+|{_CONDITION})\s*\)"
+_LINK = rf"(?:\[[^\]]*{_KIND}[^\]]*\]|{_KIND}\s*[:(]?\s*\[[^\]]+\])\([^\s)]+\)"
 _OWNED = (
     r"(?i)\b(?:PR\s*#\d+|OPS-\d+|docs/[\w./-]*\w)\b"
     rf"|{_NAME}\s+{_KIND}|{_KIND}\s+{_NAME}"
@@ -59,12 +66,14 @@ def _corrective_actions(text: str) -> list[str]:
         line = line.strip()
         # A closing fence must use the same marker at least as many times.
         if fence:
+            if quoted:
+                line = re.sub(r"^(?:>\s*)+", "", line)
             if line.startswith(fence) and not line.strip(fence[0]):
                 fence = None
             continue
-        line = re.sub(r"^(?:[-+*]|\d+[.)])\s+", "", line)
-        if marker := re.match(r"`{3,}|~{3,}", line):
-            fence = marker[0]
+        line = re.sub("^" + _LIST_MARKER, "", line)
+        if marker := re.match(rf"((?:>\s*)*)(?:{_LIST_MARKER})?(`{{3,}}|~{{3,}})", line):
+            quoted, fence = marker.groups()
             continue
         section = _SECTION.match(line)
         if section:
