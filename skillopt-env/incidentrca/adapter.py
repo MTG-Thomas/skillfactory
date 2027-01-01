@@ -1,6 +1,6 @@
 """Incident-RCA adapter: rollout under skill, deterministic reward.
 
-Reward is a 1:1 port of SkillFactory scripts/grade-incident-rca.ps1:
+Reward follows the checks in SkillFactory scripts/grade-incident-rca.ps1:
 7 headings, timestamps, action split + ownership, blameless, concise,
 no secrets/log-dumps. hard = all checks pass; soft = fraction passing.
 Reflection uses the shared default (no override).
@@ -32,32 +32,32 @@ _OWNED = r"(?i)(PR\s*#\d+|OPS-\d+|runbook|docs/|alert|monitor|DLQ|gate|PR #)"
 
 
 def grade_note(text: str) -> tuple[bool, float, list[str]]:
-    fails: list[str] = []
+    """Return whether all checks passed, the fraction passing, and ordered failures."""
+    # Each check contributes one result, either None for a pass or its failure label.
+    checks: list[str | None] = []
     for h in HEADINGS:
-        if not re.search(rf"(?im)^\s*(#{{1,4}}\s*)?.*\b{h}\b.*$", text):
-            fails.append(f"missing-heading:{h}")
-    if not re.search(_TS, text):
-        fails.append("missing-timestamp")
-    if not re.search(r"(?i)completed|pending|deferred", text):
-        fails.append("actions-not-split")
-    if not re.search(_OWNED, text):
-        fails.append("actions-not-owned")
-    for b in _BLAME:
-        if re.search(rf"(?i){b}", text):
-            fails.append(f"blame-language:{b}")
-            break
-    if re.search(_SECRET, text):
-        fails.append("possible-secret")
-    if len(text.splitlines()) > 60:
-        fails.append("too-long")
-    for m in re.finditer(r"```[\s\S]*?```", text):
-        if len(m.group(0).split("\n")) > 15:
-            fails.append("log-dump")
-            break
-    total = len(HEADINGS) + 6
-    passed = total - len(fails)
-    soft = max(0.0, min(1.0, passed / total))
-    return (not fails, soft, fails)
+        found = re.search(rf"(?im)^\s*(#{{1,4}}\s*)?.*\b{h}\b.*$", text)
+        checks.append(None if found else f"missing-heading:{h}")
+
+    actions_split = re.search(r"(?i)completed|pending|deferred", text)
+    blame = next((b for b in _BLAME if re.search(rf"(?i){b}", text)), None)
+    log_dump = any(
+        len(m.group(0).split("\n")) > 15
+        for m in re.finditer(r"```[\s\S]*?```", text)
+    )
+    checks.extend(
+        [
+            None if re.search(_TS, text) else "missing-timestamp",
+            None if actions_split else "actions-not-split",
+            None if re.search(_OWNED, text) else "actions-not-owned",
+            f"blame-language:{blame}" if blame is not None else None,
+            "possible-secret" if re.search(_SECRET, text) else None,
+            "too-long" if len(text.splitlines()) > 60 else None,
+            "log-dump" if log_dump else None,
+        ]
+    )
+    fails = [reason for reason in checks if reason is not None]
+    return not fails, checks.count(None) / len(checks), fails
 
 
 SYSTEM_TMPL = (
